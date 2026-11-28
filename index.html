@@ -110,6 +110,8 @@ label{font-size:14px;color:var(--mute);display:block;margin:12px 0 6px}
 .who{font-weight:800;margin-bottom:6px}.who.won{color:var(--brass)}
 .hist{border-top:1px solid var(--line)}.hist summary{font-weight:600;gap:8px;flex-wrap:wrap;padding:6px 0}.hist .hr{color:var(--brass);font-weight:800;white-space:nowrap}.hist[open]{padding-bottom:10px}.hist h2{font-size:20px}
 #history details{background:none;margin:0;padding:0;border-radius:0}
+.lowtag{display:inline-block;background:var(--ruby2);color:#fff;font-size:13px;font-weight:800;border-radius:99px;padding:3px 12px;margin-bottom:8px}
+button.armed{background:var(--ruby2);color:#fff;box-shadow:none}
 .nextbar{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.nextbar .info{margin-right:auto}
 button.sm{min-height:40px;padding:0 14px;font-size:15px}
 .private{border:1.5px dashed var(--line);border-radius:14px;padding:12px;margin-top:12px}
@@ -580,7 +582,7 @@ function render(){
   if(HS)m+=`<div class="acts"><button class="b-in" data-do="start" ${N<2?'disabled':''}>Start match</button><button class="b-out" data-do="invite">Send invite</button></div>`;
  }else if(st.status==='play'&&active&&ME.hand){
   const decide=st.phase==='decide',sent=ME.sentRid===st.rid;
-  m=`${isLow(st.mode,st.round)?'<div class="banner" style="margin:0 0 12px"><h2>Weakest hand wins this round</h2></div>':''}<h2>Your ${st.n} cards</h2>${st.round>1?'<p class="info">Same cards as last round, plus 1 new card.</p>':''}`;
+  m=`${isLow(st.mode,st.round)?'<div class="lowtag">Weakest hand wins this round</div>':''}<h2>Your ${st.n} cards</h2>${st.round>1?'<p class="info">Same cards as last round, plus 1 new card.</p>':''}`;
   if(st.n===6&&ME.arr){
    if(decide&&!sent){const ev=evalArr(ME.arr);
     m+=['Single · high card','Two · imagine the third','Three · as dealt'].map((t,i)=>`<div class="slot"><span><b>${t}</b><br><small>${esc(ev[i].lab)}</small></span><span class="cards">${ME.arr[i].map((c,j)=>cardHTML(c,ME.pick&&ME.pick[0]===i&&ME.pick[1]===j?'pick':'','button',`data-s="${i}" data-j="${j}"`)).join('')}${i===1?cardHTML(ev[1].ghost,'ghost'):''}</span></div>`).join('')
@@ -589,7 +591,7 @@ function render(){
   }else m+=handView(ME.hand,st.n,'',isLow(st.mode,st.round));
   if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
   else if(decide)m+=`<p class="best">You’re ${ME.vote==='in'?'in':'out'}. Waiting for the others…</p>`;
-  if(decide&&HS&&!st.deadline)m+=`<div class="acts" style="grid-template-columns:1fr"><button class="b-ghost" data-do="force">Reveal now (anyone who hasn’t chosen is Out)</button></div>`;
+  if(decide&&HS&&!st.deadline)m+=`<div class="nextbar"><span class="info">Anyone who hasn’t chosen counts as Out.</span><button class="b-ghost sm" data-do="force">Reveal now</button></div>`;
  }else if(st.status==='play'){
   m=(st.waiting||[]).some(w=>w.pid===me)?`<h2>You’re in the next match</h2><p>New players join when the pot is back at 0, at the start of the next match.</p>`
    :mySeat<0?`<h2>Watching</h2><p>The table is full.</p>`:!(st.chips&&st.chips[me]>0)?`<h2>Out of chips</h2><p>You can watch until the match ends.</p>`:`<h2>Dealing…</h2>`;
@@ -676,7 +678,8 @@ $('#game').addEventListener('click',e=>{
   if(b.dataset.armed)enqueue(async()=>{const st=HS.st;if(pid===st.host)return;st.kicked=(st.kicked||[]).concat([pid]);if(removeSeat(st,pid))await commit()});
   else{b.dataset.armed='1';b.textContent='Remove?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='×'}},3500)}}
  else if((d==='timer-on'||d==='timer-off')&&HS)enqueue(async()=>{if(HS.st.status==='play')return;HS.st.timed=d==='timer-on';await commit()});
- else if(d==='force'&&HS)enqueue(async()=>{if(HS.st.status==='play'&&HS.st.phase==='decide')await resolveRound()});
+ else if(d==='force'&&HS){if(b.dataset.armed)enqueue(async()=>{if(HS.st.status==='play'&&HS.st.phase==='decide')await resolveRound()});
+  else{b.dataset.armed='1';b.textContent='Sure? Reveal';b.classList.add('armed');setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Reveal now';b.classList.remove('armed')}},3500)}}
  else if(d==='endsess'&&HS){if(b.dataset.armed)enqueue(endSession);else{b.dataset.armed='1';b.textContent='Tap again to end';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='End session'}},3500)}}
  else if(d==='newsess'&&HS)enqueue(newSession);
  else if(d==='sharetally'&&S&&S.tally){const t=tallyText(S);if(navigator.share)navigator.share({title:'Five Diamonds tally',text:t}).catch(()=>{});else{try{navigator.clipboard.writeText(t).then(()=>toast('Tally copied'),()=>toast('Could not copy'))}catch(e){}}}
