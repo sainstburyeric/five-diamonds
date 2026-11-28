@@ -556,6 +556,8 @@ function resultHTML(res,side,nick){
   const outs=Object.keys(res.votes||{}).filter(p=>res.votes[p]==='out');if(outs.length&&ins.length)r+=`<p class="info">Out: ${outs.map(p=>esc(nick(p))).join(', ')}</p>`;
  }
  return r}
+const armed=k=>!!(ME.arm&&ME.arm.k===k&&Date.now()<ME.arm.until);
+function arm(k){ME.arm={k,until:Date.now()+3500};render();setTimeout(render,3600)}
 function render(){
  const inGame=!!(T&&S);$('#landing').hidden=inGame;$('#game').hidden=!inGame;if(!inGame)return;
  const st=S,seats=st.seats||[],N=seats.length,me=ME.pid,res=st.phase==='reveal'?st.result:null;
@@ -573,7 +575,7 @@ function render(){
   if(res&&res.votes&&res.votes[s.pid]){const v=res.votes[s.pid];tag=`<span class="tag ${v==='in'?'in':''}">${v==='in'?'In':'Out'}</span>`;{const net=((res.gets||{})[s.pid]||0)-((res.pays||{})[s.pid]||0);if(net<0)tag+=` <span class="tag pay">−${fmt(-net)}</span>`;else if(net>0)tag+=` <span class="tag in">+${fmt(net)}</span>`}if(res.solo===s.pid)tag+=' <span class="tag pay">+◆</span>'}
   else if(st.status==='play'&&st.phase==='decide'&&(st.active||[]).includes(s.pid))tag=(st.decided||[]).includes(s.pid)?'<span class="tag ok">Ready</span>':'<span class="tag">Thinking</span>';
   else if(st.status!=='lobby'&&!(chips>0))tag='<span class="tag">Broke</span>';
-  return`<div class="seat ${s.pid===me?'me':''} ${here.has(s.pid)?'':'gone'}">${st.status!=='lobby'&&i===st.dealer?'<span class="dealer" title="Dealer">D</span>':''}<div class="av" style="--c:${COLORS[i%8]}">${esc(s.nick.slice(0,1).toUpperCase())}</div><div class="nm">${esc(s.nick)}</div><div class="ch">${fmt(chips)}</div>${st.status==='lobby'?'':pips(st.dia&&st.dia[s.pid])}${tag}${HS&&s.pid!==st.host?`<div class="ctl"><button class="kick" data-do="kick" data-pid="${esc(s.pid)}" aria-label="Remove ${esc(s.nick)}">×</button></div>`:''}</div>`}).join('');
+  return`<div class="seat ${s.pid===me?'me':''} ${here.has(s.pid)?'':'gone'}">${st.status!=='lobby'&&i===st.dealer?'<span class="dealer" title="Dealer">D</span>':''}<div class="av" style="--c:${COLORS[i%8]}">${esc(s.nick.slice(0,1).toUpperCase())}</div><div class="nm">${esc(s.nick)}</div><div class="ch">${fmt(chips)}</div>${st.status==='lobby'?'':pips(st.dia&&st.dia[s.pid])}${tag}${HS&&s.pid!==st.host?`<div class="ctl"><button class="kick" data-do="kick" data-pid="${esc(s.pid)}" ${armed('kick:'+s.pid)?'data-armed="1"':''} aria-label="Remove ${esc(s.nick)}">${armed('kick:'+s.pid)?'Remove?':'×'}</button></div>`:''}</div>`}).join('');
  // your panel
  let m='';
  if(st.status==='lobby'){
@@ -591,14 +593,14 @@ function render(){
   }else m+=handView(ME.hand,st.n,'',isLow(st.mode,st.round));
   if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
   else if(decide)m+=`<p class="best">You’re ${ME.vote==='in'?'in':'out'}. Waiting for the others…</p>`;
-  if(decide&&HS&&!st.deadline)m+=`<div class="nextbar"><span class="info">Anyone who hasn’t chosen counts as Out.</span><button class="b-ghost sm" data-do="force">Reveal now</button></div>`;
+  if(decide&&HS&&!st.deadline)m+=`<div class="nextbar"><span class="info">Anyone who hasn’t chosen counts as Out.</span><button class="b-ghost sm ${armed('force')?'armed':''}" data-do="force">${armed('force')?'Sure? Reveal':'Reveal now'}</button></div>`;
  }else if(st.status==='play'){
   m=(st.waiting||[]).some(w=>w.pid===me)?`<h2>You’re in the next match</h2><p>New players join when the pot is back at 0, at the start of the next match.</p>`
    :mySeat<0?`<h2>Watching</h2><p>The table is full.</p>`:!(st.chips&&st.chips[me]>0)?`<h2>Out of chips</h2><p>You can watch until the match ends.</p>`:`<h2>Dealing…</h2>`;
  }
  if(st.status==='over'){
   m=`<div class="banner"><h2>${st.winner?`${esc(nick(st.winner))} takes the pot of ${fmt(st.won)}`:'Match over'}</h2><p>${esc(st.endWhy||'')}</p></div>`;
-  if(HS)m+=`<p class="info">Chips carry over to the next match.</p><div class="acts"><button class="b-in" data-do="start">Next match</button><button class="b-out" data-do="endsess">End session</button></div>`;
+  if(HS)m+=`<p class="info">Chips carry over to the next match.</p><div class="acts"><button class="b-in" data-do="start">Next match</button><button class="b-out" data-do="endsess">${armed('endsess')?'Tap again to end':'End session'}</button></div>`;
   else m+=`<p>Waiting for ${esc(nick(st.host))} to start the next match or end the session.</p>`;
  }
  if(st.status==='final'&&Array.isArray(st.tally)){
@@ -610,7 +612,7 @@ function render(){
  // results
  let r=res?resultHTML(res,ME.side,nick):'';
  if(r&&st.status==='play'&&st.phase==='reveal'){const need=st.need||[],rd=st.ready||[],done=HS?HS.hostReady===st.rid:ME.ready===st.rid;
-  r+=`<div class="nextbar"><span class="info">${fmt(rd.length)} of ${fmt(need.length||st.seats.length)} ready</span>${need.includes(me)||HS?`<button class="b-in sm" data-do="ready" ${done?'disabled':''}>${done?'Ready ✓':st.round>=5?'Next game':'Next round'}</button>`:''}${HS?'<button class="b-ghost sm" data-do="next">Start now</button>':''}</div>`}
+  r+=`<div class="nextbar"><span class="info">${fmt(rd.length)} of ${fmt(need.length||st.seats.length)} ready</span>${need.includes(me)||HS?`<button class="b-in sm" data-do="ready" ${done?'disabled':''}>${done?'Ready ✓':st.round>=5?'Next game':'Next round'}</button>`:''}${HS?`<button class="b-ghost sm ${armed('next')?'armed':''}" data-do="next">${armed('next')?'Sure? Start':'Start now'}</button>`:''}</div>`}
  $('#results').innerHTML=r;$('#results').hidden=!r;
  // results first: at the very top for players who were In, right under the player cards for everyone else
  {const R=$('#results'),wasIn=!!(res&&(res.ins||[]).includes(me)),spot=wasIn?$('.potbox'):$('#mine');
@@ -667,20 +669,17 @@ $('#game').addEventListener('click',e=>{
  if(d==='in'||d==='out')act(d);
  else if(d==='auto'&&ME.hand){ME.arr=autoArr(ME.hand);ME.pick=null;render()}
  else if(d==='start')enqueue(startMatch);
- else if(d==='next')enqueue(()=>{HS.autoNext=0;return nextRound()});
+ else if(d==='next'&&HS){if(armed('next')){ME.arm=null;enqueue(()=>{HS.autoNext=0;return nextRound()})}else arm('next')}
  else if(d==='ready'&&S){if(HS){HS.hostReady=S.rid;kick()}else{ME.ready=S.rid;pushPresence()}render()}
  else if(d==='leave')closeTable();
  else if(d==='invite')invite();
  else if(d==='mkhost'&&HS){const pid=b.dataset.pid;
   if(b.dataset.armed)enqueue(()=>handOff(pid));
   else{b.dataset.armed='1';b.textContent='Make host?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Host'}},3500)}}
- else if(d==='kick'&&HS){const pid=b.dataset.pid;
-  if(b.dataset.armed)enqueue(async()=>{const st=HS.st;if(pid===st.host)return;st.kicked=(st.kicked||[]).concat([pid]);if(removeSeat(st,pid))await commit()});
-  else{b.dataset.armed='1';b.textContent='Remove?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='×'}},3500)}}
+ else if(d==='kick'&&HS){const pid=b.dataset.pid;if(armed('kick:'+pid)){ME.arm=null;enqueue(async()=>{const st=HS.st;if(pid===st.host)return;st.kicked=(st.kicked||[]).concat([pid]);if(removeSeat(st,pid))await commit()})}else arm('kick:'+pid)}
  else if((d==='timer-on'||d==='timer-off')&&HS)enqueue(async()=>{if(HS.st.status==='play')return;HS.st.timed=d==='timer-on';await commit()});
- else if(d==='force'&&HS){if(b.dataset.armed)enqueue(async()=>{if(HS.st.status==='play'&&HS.st.phase==='decide')await resolveRound()});
-  else{b.dataset.armed='1';b.textContent='Sure? Reveal';b.classList.add('armed');setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Reveal now';b.classList.remove('armed')}},3500)}}
- else if(d==='endsess'&&HS){if(b.dataset.armed)enqueue(endSession);else{b.dataset.armed='1';b.textContent='Tap again to end';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='End session'}},3500)}}
+ else if(d==='force'&&HS){if(armed('force')){ME.arm=null;enqueue(async()=>{if(HS.st.status==='play'&&HS.st.phase==='decide')await resolveRound()})}else arm('force')}
+ else if(d==='endsess'&&HS){if(armed('endsess')){ME.arm=null;enqueue(endSession)}else arm('endsess')}
  else if(d==='newsess'&&HS)enqueue(newSession);
  else if(d==='sharetally'&&S&&S.tally){const t=tallyText(S);if(navigator.share)navigator.share({title:'Five Diamonds tally',text:t}).catch(()=>{});else{try{navigator.clipboard.writeText(t).then(()=>toast('Tally copied'),()=>toast('Could not copy'))}catch(e){}}}
  else if((d==='mode-normal'||d==='mode-alt')&&HS)enqueue(async()=>{const m=d==='mode-alt'?'alt':'normal';if(HS.st.status==='play')return;HS.st.mode=m;await commit()});
