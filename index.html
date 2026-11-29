@@ -450,7 +450,13 @@ async function nextRound(){
   st.dealer=nextAlive(st,st.dealer)}
  await deal(false);
 }
+// a seated player who isn't connected when cards are dealt is paused: no entry chips, no cards,
+// and they wait (chips frozen) until the next match starts with the pot back at 0
+function pauseSeat(st,pid){const i=st.seats.findIndex(z=>z.pid===pid);if(i<0||pid===st.host)return;
+ const z=st.seats[i];st.seats.splice(i,1);if(i<st.dealer)st.dealer--;if(st.dealer>=st.seats.length)st.dealer=0;
+ if(!st.waiting.some(w=>w.pid===pid))st.waiting.push({pid:z.pid,nick:z.nick})}
 async function deal(again){
+ {const st=HS.st;if(HS.here&&Date.now()-HS.since>8000)for(const z of st.seats.slice())if(z.pid!==st.host&&!HS.here.has(z.pid))pauseSeat(st,z.pid)}
  const st=HS.st,alive=st.seats.filter(s=>st.chips[s.pid]>0).map(s=>s.pid);
  if(alive.length<2){endMatch(alive[0]||null,'last player with chips');return commit()}
  if(!again){st.round++;for(const p of alive){const a=Math.min(2,st.chips[p]);st.chips[p]-=a;st.pot+=a}}
@@ -492,7 +498,7 @@ async function resolveRound(){
 }
 function endMatch(pid,why){const st=HS.st;Object.assign(st,{status:'over',phase:'reveal',winner:pid||null,won:st.pot,endWhy:why});if(pid)st.chips[pid]+=st.pot;st.pot=0;HS.autoNext=0;st.sess.n++;if(pid)st.sess.wins[pid]=(st.sess.wins[pid]||0)+1}
 async function endSession(){const st=HS.st;if(st.status==='play')return;const sess=st.sess||{n:0,start:{},wins:{}};
- st.tally=st.seats.map(s=>({pid:s.pid,nick:s.nick,chips:st.chips[s.pid]??2000,net:(st.chips[s.pid]??2000)-(sess.start[s.pid]??2000),wins:sess.wins[s.pid]||0})).sort((a,b)=>b.chips-a.chips);
+ st.tally=st.seats.concat(st.waiting.filter(w=>st.chips[w.pid]!=null)).map(s=>({pid:s.pid,nick:s.nick,chips:st.chips[s.pid]??2000,net:(st.chips[s.pid]??2000)-(sess.start[s.pid]??2000),wins:sess.wins[s.pid]||0})).sort((a,b)=>b.chips-a.chips);
  st.tallyN=sess.n;st.status='final';st.phase='final';await commit()}
 async function newSession(){const st=HS.st;st.seats=st.seats.concat(st.waiting).slice(0,MAXP);st.waiting=[];st.sess=null;st.tally=null;st.hist=[];st.kicked=[];st.chips={};st.dia={};
  for(const s of st.seats){st.chips[s.pid]=2000;st.dia[s.pid]=0}Object.assign(st,{status:'lobby',phase:'lobby',pot:0,result:null,winner:null});await commit()}
