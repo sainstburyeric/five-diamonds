@@ -414,12 +414,12 @@ async function hostPeers(peers){
   if(st.status==='play'&&st.phase==='decide'&&pr.act&&pr.act.rid===st.rid&&!HS.acts[pid]&&st.active.includes(pid)){
    try{const a=await unseal(await keyFor(HS.pubObj[pid]),pr.act);if(a.rid===st.rid){HS.acts[pid]=cleanAct(a,pid);if(!st.decided.includes(pid))st.decided.push(pid);ch=true;saveSecret()}}catch(e){}}
  }
- HS.here=here;
+ HS.here=here;HS.seen=HS.seen||{};{const t=Date.now();for(const p of here)HS.seen[p]=t}
  // who still needs to tap Next before the next round starts
  if(st.status==='play'&&st.phase==='reveal'){const rs=new Set(peers.filter(p=>p.presence&&p.presence.ready===st.rid).map(p=>p.presence.pid));
-  const need=st.seats.map(z=>z.pid).filter(p=>st.chips[p]>0&&(p===st.host||here.has(p))),ready=need.filter(p=>p===st.host?HS.hostReady===st.rid:rs.has(p));
+  const need=st.seats.map(z=>z.pid).filter(p=>st.chips[p]>0&&(p===st.host||!isGone(p))),ready=need.filter(p=>p===st.host?HS.hostReady===st.rid:rs.has(p));
   if(JSON.stringify([need,ready])!==JSON.stringify([st.need,st.ready])){st.need=need;st.ready=ready;ch=true}}
- if(st.status==='lobby'){const n=st.seats.length;st.seats=st.seats.filter(s=>s.pid===st.host||here.has(s.pid));if(st.seats.length!==n)ch=true}
+ if(st.status==='lobby'){const n=st.seats.length;st.seats=st.seats.filter(s=>s.pid===st.host||!isGone(s.pid));if(st.seats.length!==n)ch=true}
  if(ch)await commit();
 }
 function removeSeat(st,pid){let ch=false;const wi=st.waiting.findIndex(s=>s.pid===pid);if(wi>=0){st.waiting.splice(wi,1);ch=true}
@@ -427,10 +427,12 @@ function removeSeat(st,pid){let ch=false;const wi=st.waiting.findIndex(s=>s.pid=
  const gone=st.seats[i].nick;st.seats.splice(i,1);if(i<st.dealer)st.dealer--;if(st.dealer>=st.seats.length)st.dealer=0;
  st.active=(st.active||[]).filter(p=>p!==pid);st.decided=(st.decided||[]).filter(p=>p!==pid);if(st.hands)delete st.hands[pid];delete HS.hands[pid];
  toast(gone+' left the table.');return true}
+// a player only counts as gone after 20 seconds offline, so a page refresh doesn't knock them out
+const GRACE=20000,isGone=p=>!!HS&&Date.now()-((HS.seen&&HS.seen[p])||HS.since)>GRACE;
 async function hostTick(){
  const st=HS.st;if(st.status!=='play')return;
  // a player whose phone has dropped off (greyed out) counts as Out, so the round doesn't wait for them
- const away=p=>p!==st.host&&HS.here&&Date.now()-HS.since>8000&&!HS.here.has(p);
+ const away=p=>p!==st.host&&isGone(p);
  if(st.phase==='decide'&&(st.active.every(p=>HS.acts[p]||away(p))||(st.deadline&&Date.now()>=st.deadline)))await resolveRound();
  else if(st.phase==='reveal'&&(st.need||[]).length&&(st.ready||[]).length===st.need.length)await nextRound();
 }
@@ -456,7 +458,7 @@ function pauseSeat(st,pid){const i=st.seats.findIndex(z=>z.pid===pid);if(i<0||pi
  const z=st.seats[i];st.seats.splice(i,1);if(i<st.dealer)st.dealer--;if(st.dealer>=st.seats.length)st.dealer=0;
  if(!st.waiting.some(w=>w.pid===pid))st.waiting.push({pid:z.pid,nick:z.nick})}
 async function deal(again){
- {const st=HS.st;if(HS.here&&Date.now()-HS.since>8000)for(const z of st.seats.slice())if(z.pid!==st.host&&!HS.here.has(z.pid))pauseSeat(st,z.pid)}
+ {const st=HS.st;for(const z of st.seats.slice())if(z.pid!==st.host&&isGone(z.pid))pauseSeat(st,z.pid)}
  const st=HS.st,alive=st.seats.filter(s=>st.chips[s.pid]>0).map(s=>s.pid);
  if(alive.length<2){endMatch(alive[0]||null,'last player with chips');return commit()}
  if(!again){st.round++;for(const p of alive){const a=Math.min(2,st.chips[p]);st.chips[p]-=a;st.pot+=a}}
@@ -589,7 +591,7 @@ function render(){
   m+=`<p class="info">Alternate mode: highest hand wins rounds 1, 3 and 5; weakest hand wins rounds 2 and 4. No time limit.</p>`;
   if(HS)m+=`<div class="acts"><button class="b-in" data-do="start" ${N<2?'disabled':''}>Start match</button><button class="b-out" data-do="invite">Send invite</button></div>`;
  }else if(st.status==='play'&&active&&ME.hand){
-  const decide=st.phase==='decide',sent=ME.sentRid===st.rid;
+  const decide=st.phase==='decide',sent=ME.sentRid===st.rid||(st.decided||[]).includes(me);
   m=`${isLow(st.mode,st.round)?'<div class="lowtag">Weakest hand wins this round</div>':''}<h2>Your ${st.n} cards</h2>${st.round>1?'<p class="info">Same cards as last round, plus 1 new card.</p>':''}`;
   if(st.n===6&&ME.arr){
    if(decide&&!sent){const ev=evalArr(ME.arr);
@@ -598,7 +600,7 @@ function render(){
    }else m+=handView(ME.arr,6);
   }else m+=handView(ME.hand,st.n,'',isLow(st.mode,st.round));
   if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
-  else if(decide)m+=`<p class="best">You’re ${ME.vote==='in'?'in':'out'}. Waiting for the others…</p>`;
+  else if(decide)m+=`<p class="best">${ME.vote?`You’re ${ME.vote==='in'?'in':'out'}.`:'You’ve chosen.'} Waiting for the others…</p>`;
   if(decide&&HS&&!st.deadline)m+=`<div class="nextbar"><span class="info">Anyone who hasn’t chosen counts as Out.</span><button class="b-ghost sm ${armed('force')?'armed':''}" data-do="force">${armed('force')?'Sure? Reveal':'Reveal now'}</button></div>`;
  }else if(st.status==='play'){
   m=(st.waiting||[]).some(w=>w.pid===me)?`<h2>You’re in the next match</h2><p>New players join when the pot is back at 0, at the start of the next match.</p>`
