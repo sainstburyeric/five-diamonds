@@ -112,6 +112,8 @@ label{font-size:14px;color:var(--mute);display:block;margin:12px 0 6px}
 #history details{background:none;margin:0;padding:0;border-radius:0}
 .lowtag{display:inline-block;background:var(--ruby2);color:#fff;font-size:13px;font-weight:800;border-radius:99px;padding:3px 12px;margin-bottom:8px}
 button.armed{background:var(--ruby2);color:#fff;box-shadow:none}
+.card.slotempty{background:rgba(255,255,255,.05);outline:2px dashed rgba(255,255,255,.55);outline-offset:-2px;box-shadow:none;color:var(--mute);font-size:30px;font-weight:400;display:grid;place-items:center}
+.sheetcard .cards{gap:10px;margin:4px 0 6px}
 .nextbar{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.nextbar .info{margin-right:auto}
 button.sm{min-height:40px;padding:0 14px;font-size:15px}
 .private{border:1.5px dashed var(--line);border-radius:14px;padding:12px;margin-top:12px}
@@ -189,7 +191,7 @@ details[open]{padding-bottom:14px}
   <li>A game is 5 rounds. You keep your cards all game: 2 to start, then 1 new card each round, up to 6. Then the dealer moves left and a new game starts with fresh cards.</li>
   <li><b>Alternate mode</b>: weakest hand wins rounds 2 and 4 (2 cards: imagine the worst third; 4 cards: your worst 3 count); highest hand wins rounds 1, 3 and 5.</li>
   <li>When the host taps Leave, they can pick another player to take over as host, so the game carries on.</li>
-  <li>2 cards: imagine the best third card. 4 or 5 cards: your best 3 count. 6 cards: split into 1 (high card), 2 (imagine the third) and 3; win 2 of the 3 to win.</li>
+  <li>2 cards: imagine the best third card. 4 or 5 cards: your best 3 count. 6 cards: place them yourself into 1 (high card), 2 (imagine the third) and 3; win 2 of the 3 to win.</li>
  </ul>
  <p><b>Hands, best first</b></p>
  <ol class="rank"><li>Trio (AAA top)</li><li>Pure sequence (A-2-3 same suit top, then A-K-Q)</li><li>Sequence</li><li>Colour (same suit)</li><li>Pair</li><li>High card</li></ol>
@@ -517,7 +519,7 @@ async function onState(st,local){
  if(st.rid!==ME.rid){ME.rid=st.rid;Object.assign(ME,{hand:null,handCt:null,arr:null,pick:null,side:null,sideCt:null});if(ME.sentRid!==st.rid){ME.vote=null;ME.act=null}}
  const hb=st.hands&&st.hands[ME.pid],sb=st.secret&&st.secret[ME.pid],rid=st.rid;
  try{if(hb&&hb.ct!==ME.handCt&&st.hostPub){const h=await unseal(await keyFor(st.hostPub),hb);
-  if(h.rid===rid&&ME.rid===rid&&Array.isArray(h.cards)&&h.cards.every(okCard)){ME.hand=h.cards;ME.handCt=hb.ct;ME.dealtAt=Date.now();if(h.cards.length===6&&!ME.arr)ME.arr=autoArr(h.cards)}}}catch(e){}
+  if(h.rid===rid&&ME.rid===rid&&Array.isArray(h.cards)&&h.cards.every(okCard)){ME.hand=h.cards;ME.handCt=hb.ct;ME.dealtAt=Date.now();if(h.cards.length===6&&!ME.arr)ME.arr=[[null],[null,null],[null,null,null]]}}}catch(e){}
  ME.hs=ME.hs||{};
  for(const h of(Array.isArray(st.hist)?st.hist:[])){const bx=h&&h.sec&&h.sec[ME.pid];if(!bx||ME.hs[h.rid]||!(h.kp||st.hostPub))continue;
   try{const x=await unseal(await keyFor(h.kp||st.hostPub),bx);if(x.rid===h.rid&&Array.isArray(x.list))ME.hs[h.rid]=x.list}catch(e){ME.hs[h.rid]=null}}
@@ -529,6 +531,7 @@ async function onState(st,local){
 }
 async function act(vote){
  if(!S||!T||S.phase!=='decide'||ME.sentRid===S.rid||!ME.hand)return;
+ if(S.n===6&&vote==='in'&&!okArr(ME.arr))return toast('Fill all 6 spots first.');
  const a={rid:S.rid,vote};if(S.n===6&&vote==='in')a.arr=ME.arr;ME.actObj=a;ME.actPubX=S.hostPub.x;
  ME.sentRid=S.rid;ME.vote=vote;ME.pick=null;render();
  try{const box=await seal(await keyFor(S.hostPub),a);box.rid=a.rid;ME.act=box;await pushPresence()}catch(e){ME.sentRid=null;ME.vote=null;toast('Could not send that. Tap again.')}
@@ -594,10 +597,12 @@ function render(){
   const decide=st.phase==='decide',sent=ME.sentRid===st.rid||(st.decided||[]).includes(me);
   m=`${isLow(st.mode,st.round)?'<div class="lowtag">Weakest hand wins this round</div>':''}<h2>Your ${st.n} cards</h2>${st.round>1?'<p class="info">Same cards as last round, plus 1 new card.</p>':''}`;
   if(st.n===6&&ME.arr){
-   if(decide&&!sent){const ev=evalArr(ME.arr);
-    m+=['Single · high card','Two · imagine the third','Three · as dealt'].map((t,i)=>`<div class="slot"><span><b>${t}</b><br><small>${esc(ev[i].lab)}</small></span><span class="cards">${ME.arr[i].map((c,j)=>cardHTML(c,ME.pick&&ME.pick[0]===i&&ME.pick[1]===j?'pick':'','button',`data-s="${i}" data-j="${j}"`)).join('')}${i===1?cardHTML(ev[1].ghost,'ghost'):''}</span></div>`).join('')
-     +`<div class="row" style="justify-content:space-between"><small>Tap two cards to swap them.</small><button class="b-ghost" data-do="auto">Auto-arrange</button></div>`;
-   }else m+=handView(ME.arr,6);
+   if(decide&&!sent){const placed=ME.arr.flat().filter(c=>c!=null),left=ME.hand.filter(c=>!placed.includes(c));
+    const lab=i=>{const r=ME.arr[i];if(r.some(c=>c==null))return'';return i===0?`${RN[R(r[0])]} high`:i===1?label(best2(r)):label(ev3(r))};
+    m+=`<p class="info">Tap each empty spot and pick a card. Tap a filled spot to change it.</p>`
+     +(left.length?`<div class="cards" style="margin:4px 0 6px">${left.map(c=>cardHTML(c,'sm')).join('')}</div>`:'')
+     +['Single · high card','Two · imagine the third','Three · as dealt'].map((t,i)=>`<div class="slot"><span><b>${t}</b><br><small>${esc(lab(i))}</small></span><span class="cards">${ME.arr[i].map((c,j)=>c==null?`<button class="card slotempty" data-s="${i}" data-j="${j}" aria-label="Empty spot">+</button>`:cardHTML(c,'','button',`data-s="${i}" data-j="${j}"`)).join('')}${i===1&&lab(1)?cardHTML(best2(ME.arr[1]).ghost,'ghost'):''}</span></div>`).join('');
+   }else m+=okArr(ME.arr)?handView(ME.arr,6):`<div class="cards hand">${ME.hand.map(c=>cardHTML(c)).join('')}</div>`;
   }else m+=handView(ME.hand,st.n,'',isLow(st.mode,st.round));
   if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
   else if(decide)m+=`<p class="best">${ME.vote?`You’re ${ME.vote==='in'?'in':'out'}.`:'You’ve chosen.'} Waiting for the others…</p>`;
@@ -664,18 +669,24 @@ function openLeave(){if(!HS||!T)return;const st=HS.st,here=new Set(T.nr.peers().
   +others.map(z=>`<button class="b-in wide" data-do="handto" data-pid="${esc(z.pid)}">Make ${esc(z.nick)} host and leave</button>`).join('')
   +`<button class="b-out wide" data-do="closeall">Close the table for everyone</button><button class="b-ghost wide" data-do="sheetx">Stay</button>`;
  $('#sheet').hidden=false}
+function openPick(i,j){const cur=ME.arr[i][j],placed=ME.arr.flat().filter(c=>c!=null),left=ME.hand.filter(c=>!placed.includes(c));ME.pickAt=[i,j];
+ const where=['the single spot','the two-card spot','the three-card spot'][i];
+ $('#sheetBody').innerHTML=`<h2>Pick a card</h2><p class="info">For ${where}.</p>`
+  +(left.length?`<div class="cards">${left.map(c=>cardHTML(c,'','button',`data-do="pick" data-c="${c}"`)).join('')}</div>`:'<p class="info">All cards are placed. Clear a spot to move a card.</p>')
+  +(cur!=null?`<button class="b-out wide" data-do="clearspot">Clear this spot</button>`:'')+`<button class="b-ghost wide" data-do="sheetx">Cancel</button>`;
+ $('#sheet').hidden=false}
 $('#sheet').addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(e.target.id==='sheet'||(b&&b.dataset.do==='sheetx')){$('#sheet').hidden=true;return}if(!b)return;
  const d=b.dataset.do;$('#sheet').hidden=true;
+ if((d==='pick'||d==='clearspot')&&ME.arr&&ME.pickAt&&S&&ME.sentRid!==S.rid){const[i,j]=ME.pickAt,c=+b.dataset.c;
+  if(d==='clearspot')ME.arr[i][j]=null;else if(ME.hand.includes(c)&&!ME.arr.flat().includes(c))ME.arr[i][j]=c;ME.pickAt=null;render();return}
  if(d==='closeall')closeTable();
  else if(d==='handto'&&HS){const pid=b.dataset.pid;enqueue(async()=>{await handOff(pid);if(!HS)await leaveTable()})}});
 $('#codeBtn').addEventListener('click',()=>{if(!S)return;try{navigator.clipboard.writeText(S.code).then(()=>toast('Code copied'),()=>toast('Code: '+S.code))}catch(e){toast('Code: '+S.code)}});
 $('#game').addEventListener('click',e=>{
  const b=e.target.closest('[data-do],[data-s]');if(!b)return;
- if(b.dataset.s!=null){if(!ME.arr||ME.sentRid===S.rid)return;const p=[+b.dataset.s,+b.dataset.j];
-  if(!ME.pick)ME.pick=p;else{const[a1,a2]=ME.pick,t=ME.arr[a1][a2];ME.arr[a1][a2]=ME.arr[p[0]][p[1]];ME.arr[p[0]][p[1]]=t;ME.pick=null}render();return}
+ if(b.dataset.s!=null){if(!ME.arr||ME.sentRid===S.rid||!ME.hand)return;openPick(+b.dataset.s,+b.dataset.j);return}
  const d=b.dataset.do;
  if(d==='in'||d==='out')act(d);
- else if(d==='auto'&&ME.hand){ME.arr=autoArr(ME.hand);ME.pick=null;render()}
  else if(d==='start')enqueue(startMatch);
  else if(d==='next'&&HS){if(armed('next')){ME.arm=null;enqueue(()=>{HS.autoNext=0;return nextRound()})}else arm('next')}
  else if(d==='ready'&&S){if(HS){HS.hostReady=S.rid;kick()}else{ME.ready=S.rid;pushPresence()}render()}
