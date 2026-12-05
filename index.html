@@ -112,6 +112,12 @@ label{font-size:14px;color:var(--mute);display:block;margin:12px 0 6px}
 #history details{background:none;margin:0;padding:0;border-radius:0}
 .lowtag{display:inline-block;background:var(--ruby2);color:#fff;font-size:13px;font-weight:800;border-radius:99px;padding:3px 12px;margin-bottom:8px}
 button.armed{background:var(--ruby2);color:#fff;box-shadow:none}
+.tray{min-height:92px;padding:6px;border-radius:14px;background:rgba(0,0,0,.18);margin:4px 0 8px}
+[data-drag]{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.dragsrc{opacity:.3}
+.tray{gap:6px;flex-wrap:nowrap;overflow:visible}.tray .card{width:calc((100% - 30px)/6);max-width:56px;height:auto;aspect-ratio:7/10}.tray .card b{font-size:15px;left:5px}.tray .card i{font-size:22px}
+.ghostdrag{position:fixed;z-index:20;pointer-events:none;transform:scale(1.08) rotate(-3deg);box-shadow:0 14px 30px rgba(0,0,0,.45)!important;margin:0}
+.dropover{outline:3px solid var(--brass)!important;outline-offset:2px}
 .card.slotempty{background:rgba(255,255,255,.05);outline:2px dashed rgba(255,255,255,.55);outline-offset:-2px;box-shadow:none;color:var(--mute);font-size:30px;font-weight:400;display:grid;place-items:center}
 .sheetcard .cards{gap:10px;margin:4px 0 6px}
 .nextbar{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.nextbar .info{margin-right:auto}
@@ -569,7 +575,8 @@ function resultHTML(res,side,nick){
  return r}
 const armed=k=>!!(ME.arm&&ME.arm.k===k&&Date.now()<ME.arm.until);
 function arm(k){ME.arm={k,until:Date.now()+3500};render();setTimeout(render,3600)}
-function render(){
+function render(){if(ME.dragging){ME.pendingRender=true;return}
+
  const inGame=!!(T&&S);$('#landing').hidden=inGame;$('#game').hidden=!inGame;if(!inGame)return;
  const st=S,seats=st.seats||[],N=seats.length,me=ME.pid,res=st.phase==='reveal'?st.result:null;
  const nick=p=>{const s=seats.find(x=>x.pid===p)||(st.waiting||[]).find(x=>x.pid===p);return s?s.nick:'Someone'};
@@ -599,9 +606,9 @@ function render(){
   if(st.n===6&&ME.arr){
    if(decide&&!sent){const placed=ME.arr.flat().filter(c=>c!=null),left=ME.hand.filter(c=>!placed.includes(c));
     const lab=i=>{const r=ME.arr[i];if(r.some(c=>c==null))return'';return i===0?`${RN[R(r[0])]} high`:i===1?label(best2(r)):label(ev3(r))};
-    m+=`<p class="info">Tap each empty spot and pick a card. Tap a filled spot to change it.</p>`
-     +(left.length?`<div class="cards" style="margin:4px 0 6px">${left.map(c=>cardHTML(c,'sm')).join('')}</div>`:'')
-     +['Single · high card','Two · imagine the third','Three · as dealt'].map((t,i)=>`<div class="slot"><span><b>${t}</b><br><small>${esc(lab(i))}</small></span><span class="cards">${ME.arr[i].map((c,j)=>c==null?`<button class="card slotempty" data-s="${i}" data-j="${j}" aria-label="Empty spot">+</button>`:cardHTML(c,'','button',`data-s="${i}" data-j="${j}"`)).join('')}${i===1&&lab(1)?cardHTML(best2(ME.arr[1]).ghost,'ghost'):''}</span></div>`).join('');
+    m+=`<p class="info">Drag your cards into the spots. Drag onto a filled spot to swap, or back up here to take a card out.</p>`
+     +`<div class="tray cards" data-drop="tray">${left.length?left.map(c=>cardHTML(c,'','span',`data-drag="t" data-c="${c}"`)).join(''):'<span class="info">All placed. Tap In when you’re happy.</span>'}</div>`
+     +['Single · high card','Two · imagine the third','Three · as dealt'].map((t,i)=>`<div class="slot"><span><b>${t}</b><br><small>${esc(lab(i))}</small></span><span class="cards">${ME.arr[i].map((c,j)=>c==null?`<span class="card slotempty" data-drop="${i},${j}" aria-label="Empty spot">+</span>`:cardHTML(c,'','span',`data-drag="s" data-i="${i}" data-j="${j}" data-drop="${i},${j}"`)).join('')}${i===1&&lab(1)?cardHTML(best2(ME.arr[1]).ghost,'ghost'):''}</span></div>`).join('');
    }else m+=okArr(ME.arr)?handView(ME.arr,6):`<div class="cards hand">${ME.hand.map(c=>cardHTML(c)).join('')}</div>`;
   }else m+=handView(ME.hand,st.n,'',isLow(st.mode,st.round));
   if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
@@ -657,6 +664,29 @@ function tick(){
 setInterval(tick,250);
 
 /* ---------- events ---------- */
+let drag=null;
+const canDrag=()=>ME.arr&&ME.hand&&S&&S.phase==='decide'&&ME.sentRid!==S.rid;
+function dropAt(x,y){if(drag&&drag.g)drag.g.style.display='none';const el=document.elementFromPoint(x,y);if(drag&&drag.g)drag.g.style.display='';return el&&el.closest('[data-drop]')}
+document.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-drag]');if(!el||!canDrag())return;
+ drag={el,src:el.dataset.drag==='t'?{c:+el.dataset.c}:{i:+el.dataset.i,j:+el.dataset.j},x0:e.clientX,y0:e.clientY,on:false,id:e.pointerId};try{el.setPointerCapture(e.pointerId)}catch(_){}});
+document.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;
+ if(!drag.on){if(Math.hypot(e.clientX-drag.x0,e.clientY-drag.y0)<6)return;drag.on=true;ME.dragging=true;
+  const r=drag.el.getBoundingClientRect(),g=drag.el.cloneNode(true);g.classList.add('ghostdrag');g.style.width=r.width+'px';g.style.height=r.height+'px';
+  document.body.appendChild(g);drag.g=g;drag.ox=drag.x0-r.left;drag.oy=drag.y0-r.top;drag.el.classList.add('dragsrc')}
+ drag.g.style.left=(e.clientX-drag.ox)+'px';drag.g.style.top=(e.clientY-drag.oy)+'px';
+ const t=dropAt(e.clientX,e.clientY);document.querySelectorAll('.dropover').forEach(z=>z!==t&&z.classList.remove('dropover'));if(t&&t!==drag.el)t.classList.add('dropover');e.preventDefault()},{passive:false});
+function endDrag(e,cancel){if(!drag||e.pointerId!==drag.id)return;const d=drag;
+ const t=d.on&&!cancel?dropAt(e.clientX,e.clientY):null;drag=null;
+ if(d.g)d.g.remove();d.el.classList.remove('dragsrc');document.querySelectorAll('.dropover').forEach(z=>z.classList.remove('dropover'));
+ ME.dragging=false;
+ if(t&&canDrag()){const to=t.dataset.drop,a=ME.arr,src=d.src;
+  if(to==='tray'){if(src.i!=null)a[src.i][src.j]=null}
+  else{const[ti,tj]=to.split(',').map(Number);
+   if(src.c!=null){if(ME.hand.includes(src.c)&&!a.flat().includes(src.c))a[ti][tj]=src.c}
+   else if(!(src.i===ti&&src.j===tj)){const tmp=a[ti][tj];a[ti][tj]=a[src.i][src.j];a[src.i][src.j]=tmp}}}
+ ME.pendingRender=false;render()}
+document.addEventListener('pointerup',e=>endDrag(e,false));
+document.addEventListener('pointercancel',e=>endDrag(e,true));
 $('#nick').addEventListener('input',e=>{ME.nick=cleanNick(e.target.value);LS.set('nick',e.target.value.trim()?ME.nick:'')});
 $('#joinBtn').addEventListener('click',()=>{ME.nick=cleanNick($('#nick').value);if(!$('#nick').value.trim())ME.nick='';joinTable($('#code').value)});
 $('#code').addEventListener('keydown',e=>{if(e.key==='Enter')$('#joinBtn').click()});
