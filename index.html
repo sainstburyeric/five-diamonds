@@ -196,6 +196,7 @@ details[open]{padding-bottom:14px}
   <li>A session can have many matches. Chips carry over from match to match. When the host ends the session, everyone sees the final tally.</li>
   <li>A game is 5 rounds. You keep your cards all game: 2 to start, then 1 new card each round, up to 6. Then the dealer moves left and a new game starts with fresh cards.</li>
   <li><b>Alternate mode</b>: weakest hand wins rounds 2 and 4 (2 cards: imagine the worst third; 4 cards: your worst 3 count); highest hand wins rounds 1, 3 and 5.</li>
+  <li>A player who left mid-match can rejoin within 10 rounds by paying 2 chips per round they missed (counted as Out), or wait until the pot is back at 0.</li>
   <li>The host can remove a player with ×. They can come back by entering the code and tapping Join again.</li>
   <li>When the host taps Leave, they can pick another player to take over as host, so the game carries on.</li>
   <li>2 cards: imagine the best third card. 4 or 5 cards: your best 3 count. 6 cards: place them yourself into 1 (high card), 2 (imagine the third) and 3; win 2 of the 3 to win.</li>
@@ -294,7 +295,10 @@ const ME={pid:null,nick:'',keys:null,rid:null,hand:null,handCt:null,arr:null,pic
 let T=null,S=null,HS=null;
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2600)};
 const cleanNick=x=>String(x||'').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g,'').trim().slice(0,14)||'Player';
-const pushPresence=()=>T&&T.nr.presence({pid:ME.pid,nick:ME.nick,pub:{x:ME.keys.pub.x,y:ME.keys.pub.y},act:ME.act||null,ready:ME.ready||null,jn:ME.jn||0}).catch(()=>{});
+const pushPresence=()=>T&&T.nr.presence({pid:ME.pid,nick:ME.nick,pub:{x:ME.keys.pub.x,y:ME.keys.pub.y},act:ME.act||null,ready:ME.ready||null,jn:ME.jn||0,buyin:ME.buyin||null}).catch(()=>{});
+// rejoin mid-match: within 10 rounds of leaving, pay 2 chips per missed round (counted as Out)
+const buyInfo=(st,pid)=>{const a=st&&st.away&&st.away[pid];if(!a||st.status!=='play'||a.m!==st.matchId||!(st.waiting||[]).some(w=>w.pid===pid))return null;
+ const missed=Math.max(0,(st.roundNo||0)-a.at);if(missed>10)return null;const share=2*missed;return{missed,share,ok:(st.chips[pid]||0)>=share}};
 const kmap=st=>{const k=st&&st.kicked;if(!k)return{};if(Array.isArray(k)){const o={};for(const p of k)o[p]=0;return o}return k};
 
 /* ---------- live link: a free public message relay, no accounts ----------
@@ -424,6 +428,8 @@ async function hostPeers(peers){
   if(st.status==='play'&&st.phase==='decide'&&pr.act&&pr.act.rid===st.rid&&!HS.acts[pid]&&st.active.includes(pid)){
    try{const a=await unseal(await keyFor(HS.pubObj[pid]),pr.act);if(a.rid===st.rid){HS.acts[pid]=cleanAct(a,pid);if(!st.decided.includes(pid))st.decided.push(pid);ch=true;saveSecret()}}catch(e){}}
  }
+ if(st.status==='play')for(const p of peers){const pr=p.presence||{};if(pr.buyin==null||pr.buyin!==st.matchId||typeof pr.pid!=='string')continue;const pid=pr.pid.slice(0,100),bi=buyInfo(st,pid);if(!bi||!bi.ok)continue;
+  st.chips[pid]-=bi.share;st.pot+=bi.share;const w=st.waiting.find(z=>z.pid===pid);st.waiting=st.waiting.filter(z=>z.pid!==pid);if(w)st.seats.push(w);delete st.away[pid];ch=true;toast(`${w?w.nick:'A player'} paid ${bi.share} and rejoined.`)}
  HS.here=here;HS.seen=HS.seen||{};{const t=Date.now();for(const p of here)HS.seen[p]=t}
  // who still needs to tap Next before the next round starts
  if(st.status==='play'&&st.phase==='reveal'){const rs=new Set(peers.filter(p=>p.presence&&p.presence.ready===st.rid).map(p=>p.presence.pid));
@@ -432,8 +438,9 @@ async function hostPeers(peers){
  if(st.status==='lobby'){const n=st.seats.length;st.seats=st.seats.filter(s=>s.pid===st.host||!isGone(s.pid));if(st.seats.length!==n)ch=true}
  if(ch)await commit();
 }
+function markAway(st,pid){if(st.status==='play'&&pid!==st.host){st.away=st.away||{};st.away[pid]={at:st.roundNo||0,m:st.matchId||0}}}
 function removeSeat(st,pid){let ch=false;const wi=st.waiting.findIndex(s=>s.pid===pid);if(wi>=0){st.waiting.splice(wi,1);ch=true}
- const i=st.seats.findIndex(s=>s.pid===pid);if(i<0||pid===st.host)return ch;
+ const i=st.seats.findIndex(s=>s.pid===pid);if(i<0||pid===st.host)return ch;markAway(st,pid);
  const gone=st.seats[i].nick;st.seats.splice(i,1);if(i<st.dealer)st.dealer--;if(st.dealer>=st.seats.length)st.dealer=0;
  st.active=(st.active||[]).filter(p=>p!==pid);st.decided=(st.decided||[]).filter(p=>p!==pid);if(st.hands)delete st.hands[pid];delete HS.hands[pid];
  toast(gone+' left the table.');return true}
@@ -450,7 +457,7 @@ const nextAlive=(st,i)=>{const N=st.seats.length;for(let k=1;k<=N;k++){const j=(
 async function startMatch(){
  const st=HS.st;st.seats=st.seats.concat(st.waiting).slice(0,MAXP);st.waiting=[];if(st.seats.length<2)return toast('Need at least 2 players.');
  // chips carry over between matches in one session; newcomers start with 2,000
- st.sess=st.sess||{n:0,start:{},wins:{}};st.dia={};
+ st.sess=st.sess||{n:0,start:{},wins:{}};st.dia={};st.away={};st.matchId=(st.matchId||0)+1;st.roundNo=0;
  for(const s of st.seats){if(!(s.pid in st.sess.start)||st.chips[s.pid]==null){st.sess.start[s.pid]=2000;st.chips[s.pid]=2000}st.dia[s.pid]=0}
  if(st.seats.filter(s=>st.chips[s.pid]>0).length<2)return toast('Need at least 2 players with chips.');
  Object.assign(st,{mode:'alt',timed:false,pot:0,game:1,round:0,status:'play',winner:null,won:0,endWhy:'',result:null,dealer:Math.floor(Math.random()*st.seats.length)});
@@ -464,17 +471,19 @@ async function nextRound(){
 }
 // a seated player who isn't connected when cards are dealt is paused: no entry chips, no cards,
 // and they wait (chips frozen) until the next match starts with the pot back at 0
-function pauseSeat(st,pid){const i=st.seats.findIndex(z=>z.pid===pid);if(i<0||pid===st.host)return;
+function pauseSeat(st,pid){const i=st.seats.findIndex(z=>z.pid===pid);if(i<0||pid===st.host)return;markAway(st,pid);
  const z=st.seats[i];st.seats.splice(i,1);if(i<st.dealer)st.dealer--;if(st.dealer>=st.seats.length)st.dealer=0;
  if(!st.waiting.some(w=>w.pid===pid))st.waiting.push({pid:z.pid,nick:z.nick})}
 async function deal(again){
  {const st=HS.st;for(const z of st.seats.slice())if(z.pid!==st.host&&isGone(z.pid))pauseSeat(st,z.pid)}
  const st=HS.st,alive=st.seats.filter(s=>st.chips[s.pid]>0).map(s=>s.pid);
  if(alive.length<2){endMatch(alive[0]||null,'last player with chips');return commit()}
- if(!again){st.round++;for(const p of alive){const a=Math.min(2,st.chips[p]);st.chips[p]-=a;st.pot+=a}}
+ if(!again){st.round++;st.roundNo=(st.roundNo||0)+1;for(const p of alive){const a=Math.min(2,st.chips[p]);st.chips[p]-=a;st.pot+=a}}
  st.n=st.round+1;HS.acts={};
- if(st.round===1||!HS.deck||alive.some(p=>!HS.hands[p]||HS.hands[p].length!==st.n-1)){const d=deck();HS.hands={};alive.forEach((p,i)=>HS.hands[p]=d.slice(i*st.n,(i+1)*st.n));HS.deck=d.slice(alive.length*st.n)}
- else{const h={};for(const p of alive)h[p]=HS.hands[p].concat(HS.deck.shift());HS.hands=h}
+ // keep everyone's cards through the game; a player who rejoined mid-game gets a full fresh hand from the same deck
+ const needCards=alive.reduce((t,p)=>t+(HS.hands[p]&&HS.hands[p].length===st.n-1?1:st.n),0);
+ if(st.round===1||!HS.deck||HS.deck.length<needCards){const d=deck();HS.hands={};alive.forEach((p,i)=>HS.hands[p]=d.slice(i*st.n,(i+1)*st.n));HS.deck=d.slice(alive.length*st.n)}
+ else{const h={};for(const p of alive)h[p]=HS.hands[p]&&HS.hands[p].length===st.n-1?HS.hands[p].concat(HS.deck.shift()):HS.deck.splice(0,st.n);HS.hands=h}
  Object.assign(st,{rid:st.game+'.'+st.round+'.'+rnd(5),active:alive,decided:[],need:[],ready:[],result:null,secret:{},hands:{},phase:'decide'});
  for(const p of alive)if(HS.pubObj[p])st.hands[p]=await sealFor(p,{rid:st.rid,cards:HS.hands[p]});
  st.sent=Date.now();st.deadline=st.timed===false?0:st.sent+DUR;saveSecret();await commit();
@@ -522,6 +531,7 @@ async function onState(st,local){
  if(!HS&&T&&st.host===ME.pid&&st.handoff&&st.handoff.to===ME.pid){if(ME.taking)return;ME.taking=true;
   try{const b=await unseal(await keyFor(st.handoff.oldPub),st.handoff.box);LS.set('sec.'+T.code,b)}catch(e){}
   toast('You are now the host.');try{await becomeHost(st)}finally{ME.taking=false}return}
+ if(!HS)setTimeout(()=>S===st&&askBuy(st),300);
  if(!HS&&(ME.pid in kmap(st))&&(ME.jn||0)<=kmap(st)[ME.pid]){toast('The host removed you from the table.');return leaveTable()}
  S=st;
  if(st.rid!==ME.rid){ME.rid=st.rid;Object.assign(ME,{hand:null,handCt:null,arr:null,pick:null,side:null,sideCt:null});if(ME.sentRid!==st.rid){ME.vote=null;ME.act=null}}
@@ -617,7 +627,7 @@ function render(){if(ME.dragging){ME.pendingRender=true;return}
   else if(decide)m+=`<p class="best">${ME.vote?`You’re ${ME.vote==='in'?'in':'out'}.`:'You’ve chosen.'} Waiting for the others…</p>`;
   if(decide&&HS&&!st.deadline)m+=`<div class="nextbar"><span class="info">Anyone who hasn’t chosen counts as Out.</span><button class="b-ghost sm ${armed('force')?'armed':''}" data-do="force">${armed('force')?'Sure? Reveal':'Reveal now'}</button></div>`;
  }else if(st.status==='play'){
-  m=(st.waiting||[]).some(w=>w.pid===me)?`<h2>You’re in the next match</h2><p>New players join when the pot is back at 0, at the start of the next match.</p>`
+  const bi=buyInfo(st,me);m=(st.waiting||[]).some(w=>w.pid===me)?(bi&&bi.ok?`<h2>Waiting to rejoin</h2><p>You missed ${bi.missed} round${bi.missed===1?'':'s'}. Pay <b>${fmt(bi.share)}</b> chips (2 per round, counted as Out) to play from the next round, or wait until the pot is back at 0.</p>${ME.buyin===st.matchId?'<p class="best">Rejoining from the next round…</p>':`<div class="acts"><button class="b-in" data-do="buyin">Pay ${fmt(bi.share)} and rejoin</button><button class="b-out" data-do="waitpot">Wait</button></div>`}`:`<h2>You’re in the next match</h2><p>${bi&&!bi.ok?'You don’t have enough chips to buy back in now. ':''}You’ll join when the pot is back at 0, at the start of the next match.</p>`)
    :mySeat<0?`<h2>Watching</h2><p>The table is full.</p>`:!(st.chips&&st.chips[me]>0)?`<h2>Out of chips</h2><p>You can watch until the match ends.</p>`:`<h2>Dealing…</h2>`;
  }
  if(st.status==='over'){
@@ -701,6 +711,11 @@ function openLeave(){if(!HS||!T)return;const st=HS.st,here=new Set(T.nr.peers().
   +others.map(z=>`<button class="b-in wide" data-do="handto" data-pid="${esc(z.pid)}">Make ${esc(z.nick)} host and leave</button>`).join('')
   +`<button class="b-out wide" data-do="closeall">Close the table for everyone</button><button class="b-ghost wide" data-do="sheetx">Stay</button>`;
  $('#sheet').hidden=false}
+function doBuy(d){if(!S)return;$('#sheet').hidden=true;ME.buyAsked=S.matchId;if(d==='buyin'){ME.buyin=S.matchId;pushPresence();toast('You’ll be dealt in from the next round.')}render()}
+function askBuy(st){const bi=buyInfo(st,ME.pid);if(!bi||!bi.ok||ME.buyAsked===st.matchId||ME.buyin===st.matchId||!$('#sheet').hidden)return;ME.buyAsked=st.matchId;
+ $('#sheetBody').innerHTML=`<h2>Rejoin this match?</h2><p>The pot is still running. You missed ${bi.missed} round${bi.missed===1?'':'s'}.</p><p>Pay <b>${fmt(bi.share)}</b> chips into the pot (2 per round, counted as Out for those rounds) and play from the next round. Or wait until the pot is back at 0.</p>`
+  +`<button class="b-in wide" data-do="buyin">Pay ${fmt(bi.share)} and rejoin</button><button class="b-out wide" data-do="waitpot">Wait for the pot to reach 0</button>`;
+ $('#sheet').hidden=false}
 function openPick(i,j){const cur=ME.arr[i][j],placed=ME.arr.flat().filter(c=>c!=null),left=ME.hand.filter(c=>!placed.includes(c));ME.pickAt=[i,j];
  const where=['the single spot','the two-card spot','the three-card spot'][i];
  $('#sheetBody').innerHTML=`<h2>Pick a card</h2><p class="info">For ${where}.</p>`
@@ -709,6 +724,7 @@ function openPick(i,j){const cur=ME.arr[i][j],placed=ME.arr.flat().filter(c=>c!=
  $('#sheet').hidden=false}
 $('#sheet').addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(e.target.id==='sheet'||(b&&b.dataset.do==='sheetx')){$('#sheet').hidden=true;return}if(!b)return;
  const d=b.dataset.do;$('#sheet').hidden=true;
+ if(d==='buyin'||d==='waitpot'){doBuy(d);return}
  if((d==='pick'||d==='clearspot')&&ME.arr&&ME.pickAt&&S&&ME.sentRid!==S.rid){const[i,j]=ME.pickAt,c=+b.dataset.c;
   if(d==='clearspot')ME.arr[i][j]=null;else if(ME.hand.includes(c)&&!ME.arr.flat().includes(c))ME.arr[i][j]=c;ME.pickAt=null;render();return}
  if(d==='closeall')closeTable();
@@ -724,6 +740,7 @@ $('#game').addEventListener('click',e=>{
  else if(d==='ready'&&S){if(HS){HS.hostReady=S.rid;kick()}else{ME.ready=S.rid;pushPresence()}render()}
  else if(d==='leave')closeTable();
  else if(d==='invite')invite();
+ else if(d==='buyin'||d==='waitpot')doBuy(d);
  else if(d==='mkhost'&&HS){const pid=b.dataset.pid;
   if(b.dataset.armed)enqueue(()=>handOff(pid));
   else{b.dataset.armed='1';b.textContent='Make host?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Host'}},3500)}}
