@@ -196,6 +196,7 @@ details[open]{padding-bottom:14px}
   <li>A session can have many matches. Chips carry over from match to match. When the host ends the session, everyone sees the final tally.</li>
   <li>A game is 5 rounds. You keep your cards all game: 2 to start, then 1 new card each round, up to 6. Then the dealer moves left and a new game starts with fresh cards.</li>
   <li><b>Alternate mode</b>: weakest hand wins rounds 2 and 4 (2 cards: imagine the worst third; 4 cards: your worst 3 count); highest hand wins rounds 1, 3 and 5.</li>
+  <li>The host can remove a player with ×. They can come back by entering the code and tapping Join again.</li>
   <li>When the host taps Leave, they can pick another player to take over as host, so the game carries on.</li>
   <li>2 cards: imagine the best third card. 4 or 5 cards: your best 3 count. 6 cards: place them yourself into 1 (high card), 2 (imagine the third) and 3; win 2 of the 3 to win.</li>
  </ul>
@@ -293,7 +294,8 @@ const ME={pid:null,nick:'',keys:null,rid:null,hand:null,handCt:null,arr:null,pic
 let T=null,S=null,HS=null;
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2600)};
 const cleanNick=x=>String(x||'').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g,'').trim().slice(0,14)||'Player';
-const pushPresence=()=>T&&T.nr.presence({pid:ME.pid,nick:ME.nick,pub:{x:ME.keys.pub.x,y:ME.keys.pub.y},act:ME.act||null,ready:ME.ready||null}).catch(()=>{});
+const pushPresence=()=>T&&T.nr.presence({pid:ME.pid,nick:ME.nick,pub:{x:ME.keys.pub.x,y:ME.keys.pub.y},act:ME.act||null,ready:ME.ready||null,jn:ME.jn||0}).catch(()=>{});
+const kmap=st=>{const k=st&&st.kicked;if(!k)return{};if(Array.isArray(k)){const o={};for(const p of k)o[p]=0;return o}return k};
 
 /* ---------- live link: a free public message relay, no accounts ----------
    The table's state and each player's "here + my choice" note are kept on the relay.
@@ -409,7 +411,7 @@ async function hostPeers(peers){
  const st=HS.st;let ch=false;const here=new Set();
  for(const p of peers){
   const pr=p.presence||{};if(pr.left&&typeof pr.pid==='string'){if(removeSeat(st,pr.pid.slice(0,100)))ch=true;continue}
-  if(typeof pr.pid==='string'&&(st.kicked||[]).includes(pr.pid.slice(0,100)))continue;
+  if(typeof pr.pid==='string'){const km=kmap(st),id=pr.pid.slice(0,100);if(id in km){if(!((+pr.jn||0)>km[id]))continue;st.kicked=Object.assign({},km);delete st.kicked[id];ch=true}}
   if(typeof pr.pid!=='string'||!pr.pub||typeof pr.pub.x!=='string'||typeof pr.pub.y!=='string')continue;
   const pid=pr.pid.slice(0,100),nick=cleanNick(pr.nick);
   here.add(pid);
@@ -510,7 +512,7 @@ function endMatch(pid,why){const st=HS.st;Object.assign(st,{status:'over',phase:
 async function endSession(){const st=HS.st;if(st.status==='play')return;const sess=st.sess||{n:0,start:{},wins:{}};
  st.tally=st.seats.concat(st.waiting.filter(w=>st.chips[w.pid]!=null)).map(s=>({pid:s.pid,nick:s.nick,chips:st.chips[s.pid]??2000,net:(st.chips[s.pid]??2000)-(sess.start[s.pid]??2000),wins:sess.wins[s.pid]||0})).sort((a,b)=>b.chips-a.chips);
  st.tallyN=sess.n;st.status='final';st.phase='final';await commit()}
-async function newSession(){const st=HS.st;st.seats=st.seats.concat(st.waiting).slice(0,MAXP);st.waiting=[];st.sess=null;st.tally=null;st.hist=[];st.kicked=[];st.chips={};st.dia={};
+async function newSession(){const st=HS.st;st.seats=st.seats.concat(st.waiting).slice(0,MAXP);st.waiting=[];st.sess=null;st.tally=null;st.hist=[];st.kicked={};st.chips={};st.dia={};
  for(const s of st.seats){st.chips[s.pid]=2000;st.dia[s.pid]=0}Object.assign(st,{status:'lobby',phase:'lobby',pot:0,result:null,winner:null});await commit()}
 function tallyText(st){return`Five Diamonds · table ${st.code} · ${st.tallyN} match${st.tallyN===1?'':'es'}\n`+st.tally.map((t,i)=>`${i+1}. ${t.nick}: ${t.chips} chips (${t.net>=0?'+':''}${t.net})${t.wins?`, won ${t.wins}`:''}`).join('\n')}
 
@@ -520,7 +522,7 @@ async function onState(st,local){
  if(!HS&&T&&st.host===ME.pid&&st.handoff&&st.handoff.to===ME.pid){if(ME.taking)return;ME.taking=true;
   try{const b=await unseal(await keyFor(st.handoff.oldPub),st.handoff.box);LS.set('sec.'+T.code,b)}catch(e){}
   toast('You are now the host.');try{await becomeHost(st)}finally{ME.taking=false}return}
- if(!HS&&Array.isArray(st.kicked)&&st.kicked.includes(ME.pid)){toast('The host removed you from the table.');return leaveTable()}
+ if(!HS&&(ME.pid in kmap(st))&&(ME.jn||0)<=kmap(st)[ME.pid]){toast('The host removed you from the table.');return leaveTable()}
  S=st;
  if(st.rid!==ME.rid){ME.rid=st.rid;Object.assign(ME,{hand:null,handCt:null,arr:null,pick:null,side:null,sideCt:null});if(ME.sentRid!==st.rid){ME.vote=null;ME.act=null}}
  const hb=st.hands&&st.hands[ME.pid],sb=st.secret&&st.secret[ME.pid],rid=st.rid;
@@ -688,7 +690,7 @@ function endDrag(e,cancel){if(!drag||e.pointerId!==drag.id)return;const d=drag;
 document.addEventListener('pointerup',e=>endDrag(e,false));
 document.addEventListener('pointercancel',e=>endDrag(e,true));
 $('#nick').addEventListener('input',e=>{ME.nick=cleanNick(e.target.value);LS.set('nick',e.target.value.trim()?ME.nick:'')});
-$('#joinBtn').addEventListener('click',()=>{ME.nick=cleanNick($('#nick').value);if(!$('#nick').value.trim())ME.nick='';joinTable($('#code').value)});
+$('#joinBtn').addEventListener('click',()=>{ME.jn=(LS.get('jn')||0)+1;LS.set('jn',ME.jn);ME.nick=cleanNick($('#nick').value);if(!$('#nick').value.trim())ME.nick='';joinTable($('#code').value)});
 $('#code').addEventListener('keydown',e=>{if(e.key==='Enter')$('#joinBtn').click()});
 $('#hostBtn').addEventListener('click',hostTable);
 $('#leaveBtn').addEventListener('click',()=>{if(!HS)return leaveTable();openLeave()});
@@ -725,7 +727,7 @@ $('#game').addEventListener('click',e=>{
  else if(d==='mkhost'&&HS){const pid=b.dataset.pid;
   if(b.dataset.armed)enqueue(()=>handOff(pid));
   else{b.dataset.armed='1';b.textContent='Make host?';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent='Host'}},3500)}}
- else if(d==='kick'&&HS){const pid=b.dataset.pid;if(armed('kick:'+pid)){ME.arm=null;enqueue(async()=>{const st=HS.st;if(pid===st.host)return;st.kicked=(st.kicked||[]).concat([pid]);if(removeSeat(st,pid))await commit()})}else arm('kick:'+pid)}
+ else if(d==='kick'&&HS){const pid=b.dataset.pid;if(armed('kick:'+pid)){ME.arm=null;enqueue(async()=>{const st=HS.st;if(pid===st.host)return;const pp=(T.nr.peers().find(z=>z.presence&&z.presence.pid===pid)||{}).presence||{};st.kicked=Object.assign({},kmap(st),{[pid]:+pp.jn||0});if(removeSeat(st,pid))await commit()})}else arm('kick:'+pid)}
  else if((d==='timer-on'||d==='timer-off')&&HS)enqueue(async()=>{if(HS.st.status==='play')return;HS.st.timed=d==='timer-on';await commit()});
  else if(d==='force'&&HS){if(armed('force')){ME.arm=null;enqueue(async()=>{if(HS.st.status==='play'&&HS.st.phase==='decide')await resolveRound()})}else arm('force')}
  else if(d==='endsess'&&HS){if(armed('endsess')){ME.arm=null;enqueue(endSession)}else arm('endsess')}
@@ -735,7 +737,7 @@ $('#game').addEventListener('click',e=>{
 });
 
 (async()=>{
- ME.nick=LS.get('nick')||'';$('#nick').value=ME.nick;
+ ME.nick=LS.get('nick')||'';$('#nick').value=ME.nick;ME.jn=LS.get('jn')||0;
  let tok=LS.get('tok');if(!tok){tok='g'+rnd(12);LS.set('tok',tok)}ME.pid=tok;
  try{ME.keys=LS.get('keys');if(!ME.keys||!ME.keys.priv){ME.keys=await genKeys();LS.set('keys',ME.keys)}}
  catch(e){$('#err').textContent='This browser can’t run the game. Open the link in Chrome or Safari.';$('#joinBtn').disabled=$('#hostBtn').disabled=true;return}
