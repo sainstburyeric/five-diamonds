@@ -120,6 +120,7 @@ button.armed{background:var(--ruby2);color:#fff;box-shadow:none}
 .dropover{outline:3px solid var(--brass)!important;outline-offset:2px}
 .card.slotempty{background:rgba(255,255,255,.05);outline:2px dashed rgba(255,255,255,.55);outline-offset:-2px;box-shadow:none;color:var(--mute);font-size:30px;font-weight:400;display:grid;place-items:center}
 .sheetcard .cards{gap:10px;margin:4px 0 6px}
+.undo{position:relative;overflow:hidden}
 .nextbar{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.nextbar .info{margin-right:auto}
 button.sm{min-height:40px;padding:0 14px;font-size:15px}
 .private{border:1.5px dashed var(--line);border-radius:14px;padding:12px;margin-top:12px}
@@ -188,7 +189,7 @@ details[open]{padding-bottom:14px}
  <summary>How it works</summary>
  <ul>
   <li>Everyone starts with 2,000 chips. Each round, everyone puts 2 chips in the pot.</li>
-  <li>Look at your cards and tap <b>In</b> or <b>Out</b> There’s no time limit. Everyone taps Next round when they’re ready to move on.</li>
+  <li>Look at your cards and tap <b>In</b> or <b>Out</b> You have 5 seconds to undo your choice. There’s no time limit. Everyone taps Next round when they’re ready to move on.</li>
   <li>Only one player In: they get a diamond. Nobody In: the pot just carries on.</li>
   <li>Two or more In: face-offs, starting left of the dealer, dealer last. The winner moves on to the next player. Only the two players in a face-off see each other's cards. The one exception is the final showdown of the 6-card round, which everyone sees.</li>
   <li>Every face-off loser pays the player who beat them an amount equal to the pot. The pot itself only grows from the 2-chip entries.</li>
@@ -547,9 +548,16 @@ async function onState(st,local){
  try{if(sb&&sb.ct!==ME.sideCt){const x=await unseal(await keyFor(st.secretPub||st.hostPub),sb);if(x.rid===rid&&ME.rid===rid){ME.side=x.list;ME.sideCt=sb.ct;const k='side.'+st.code,o=LS.get(k)||{};o[rid]=x.list;const ks=Object.keys(o);if(ks.length>30)delete o[ks[0]];LS.set(k,o)}}}catch(e){}
  render();
 }
-async function act(vote){
- if(!S||!T||S.phase!=='decide'||ME.sentRid===S.rid||!ME.hand)return;
+const UNDO=5000;
+function act(vote){
+ if(ME.hold&&ME.hold.rid!==(S&&S.rid)){clearTimeout(ME.hold.t);ME.hold=null}
+ if(!S||!T||S.phase!=='decide'||ME.sentRid===S.rid||!ME.hand||ME.hold)return;
  if(S.n===6&&vote==='in'&&!okArr(ME.arr))return toast('Fill all 6 spots first.');
+ const rid=S.rid;ME.hold={vote,rid,until:Date.now()+UNDO,t:setTimeout(()=>{const h=ME.hold;if(!h||h.rid!==rid)return;ME.hold=null;sendAct(vote)},UNDO)};render();
+}
+function undoAct(){if(!ME.hold)return;clearTimeout(ME.hold.t);ME.hold=null;render()}
+async function sendAct(vote){
+ if(!S||!T||S.phase!=='decide'||ME.sentRid===S.rid||!ME.hand)return;
  const a={rid:S.rid,vote};if(S.n===6&&vote==='in')a.arr=ME.arr;ME.actObj=a;ME.actPubX=S.hostPub.x;
  ME.sentRid=S.rid;ME.vote=vote;ME.pick=null;render();
  try{const box=await seal(await keyFor(S.hostPub),a);box.rid=a.rid;ME.act=box;await pushPresence()}catch(e){ME.sentRid=null;ME.vote=null;toast('Could not send that. Tap again.')}
@@ -623,7 +631,9 @@ function render(){if(ME.dragging){ME.pendingRender=true;return}
      +['Single · high card','Two · imagine the third','Three · as dealt'].map((t,i)=>`<div class="slot"><span><b>${t}</b><br><small>${esc(lab(i))}</small></span><span class="cards">${ME.arr[i].map((c,j)=>c==null?`<span class="card slotempty" data-drop="${i},${j}" aria-label="Empty spot">+</span>`:cardHTML(c,'','span',`data-drag="s" data-i="${i}" data-j="${j}" data-drop="${i},${j}"`)).join('')}${i===1&&lab(1)?cardHTML(best2(ME.arr[1]).ghost,'ghost'):''}</span></div>`).join('');
    }else m+=okArr(ME.arr)?handView(ME.arr,6):`<div class="cards hand">${ME.hand.map(c=>cardHTML(c)).join('')}</div>`;
   }else m+=handView(ME.hand,st.n,'',isLow(st.mode,st.round));
-  if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
+  const hold=ME.hold&&ME.hold.rid===st.rid?ME.hold:null;
+  if(decide&&!sent&&hold)m+=`<div class="acts"><div class="best" style="align-self:center">You picked ${hold.vote==='in'?'In':'Out'}</div><button class="b-out undo" data-do="undo">Undo <span id="undoSecs">${Math.ceil((hold.until-Date.now())/1000)}</span></button></div>`;
+  else if(decide&&!sent)m+=`<div class="acts"><button class="b-in" data-do="in">In</button><button class="b-out" data-do="out">Out</button></div>`;
   else if(decide)m+=`<p class="best">${ME.vote?`You’re ${ME.vote==='in'?'in':'out'}.`:'You’ve chosen.'} Waiting for the others…</p>`;
   if(decide&&HS&&!st.deadline)m+=`<div class="nextbar"><span class="info">Anyone who hasn’t chosen counts as Out.</span><button class="b-ghost sm ${armed('force')?'armed':''}" data-do="force">${armed('force')?'Sure? Reveal':'Reveal now'}</button></div>`;
  }else if(st.status==='play'){
@@ -668,7 +678,8 @@ function setPot(v){v=Math.max(0,v|0);if(v===potTarget)return;const first=potTarg
  const n=v<=0?0:Math.min(18,1+Math.floor(Math.log2(v/2+1)*2)),old=Math.min(chipsShown,n);let h='';
  for(let i=0;i<n;i++){const col=i%3,row=(i/3)|0;h+=`<i class="chip c${(i*7)%3} ${i>=old&&!first?'drop':''}" style="left:${col*24+(row%2?6:0)}px;bottom:${row*8}px;animation-delay:${Math.max(0,i-old)*70}ms"></i>`}
  $('#stack').innerHTML=h;chipsShown=n}
-function tick(){
+function tick(){{const u=document.getElementById('undoSecs');if(u&&ME.hold)u.textContent=Math.max(1,Math.ceil((ME.hold.until-Date.now())/1000))}
+
  const on=S&&S.status==='play'&&S.phase==='decide'&&S.deadline>0;$('#ring').style.visibility=on?'visible':'hidden';if(!on)return;
  const left=Math.min(DUR,Math.max(0,S.deadline-Date.now()));
  $('#arc').setAttribute('stroke-dashoffset',(169.6*(1-left/DUR)).toFixed(1));$('#secs').textContent=Math.ceil(left/1000);
@@ -677,7 +688,7 @@ setInterval(tick,250);
 
 /* ---------- events ---------- */
 let drag=null;
-const canDrag=()=>ME.arr&&ME.hand&&S&&S.phase==='decide'&&ME.sentRid!==S.rid;
+const canDrag=()=>ME.arr&&ME.hand&&S&&S.phase==='decide'&&ME.sentRid!==S.rid&&!ME.hold;
 function dropAt(x,y){if(drag&&drag.g)drag.g.style.display='none';const el=document.elementFromPoint(x,y);if(drag&&drag.g)drag.g.style.display='';return el&&el.closest('[data-drop]')}
 document.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-drag]');if(!el||!canDrag())return;
  drag={el,src:el.dataset.drag==='t'?{c:+el.dataset.c}:{i:+el.dataset.i,j:+el.dataset.j},x0:e.clientX,y0:e.clientY,on:false,id:e.pointerId};try{el.setPointerCapture(e.pointerId)}catch(_){}});
@@ -735,6 +746,7 @@ $('#game').addEventListener('click',e=>{
  if(b.dataset.s!=null){if(!ME.arr||ME.sentRid===S.rid||!ME.hand)return;openPick(+b.dataset.s,+b.dataset.j);return}
  const d=b.dataset.do;
  if(d==='in'||d==='out')act(d);
+ else if(d==='undo')undoAct();
  else if(d==='start')enqueue(startMatch);
  else if(d==='next'&&HS){if(armed('next')){ME.arm=null;enqueue(()=>{HS.autoNext=0;return nextRound()})}else arm('next')}
  else if(d==='ready'&&S){if(HS){HS.hostReady=S.rid;kick()}else{ME.ready=S.rid;pushPresence()}render()}
